@@ -1,7 +1,15 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { generateWithImagesAndSearch } from "@/lib/ai";
 import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 120;
+
+function parseJSON(text: string) {
+  const jsonMatch =
+    text.match(/```json\s*([\s\S]*?)\s*```/) ||
+    text.match(/```\s*([\s\S]*?)\s*```/);
+  const jsonStr = jsonMatch ? jsonMatch[1] : text;
+  return JSON.parse(jsonStr.trim());
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -22,36 +30,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const client = new Anthropic();
-
-    const response = await client.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 4096,
-      tools: [
-        {
-          type: "web_search_20250305",
-          name: "web_search",
-        } as unknown as Anthropic.Tool,
-      ],
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: image.mediaType as
-                  | "image/jpeg"
-                  | "image/png"
-                  | "image/gif"
-                  | "image/webp",
-                data: image.base64,
-              },
-            },
-            {
-              type: "text",
-              text: `I have identified this antique as: "${identification.item_name}"
+    const prompt = `I have identified this antique as: "${identification.item_name}"
 Maker: ${identification.maker}
 Period: ${identification.period}
 Pattern/Model: ${identification.pattern_or_model || "Unknown"}
@@ -85,31 +64,17 @@ Respond with JSON only (no markdown):
     "suggested_changes": "What should be updated in the original identification based on search results",
     "confidence_change": "Whether search results increase or decrease confidence in the original ID"
   }
-}`,
-            },
-          ],
-        },
-      ],
-    });
+}`;
 
-    // Extract text content from response (may have tool_use blocks interspersed)
-    const textBlock = response.content.find((c) => c.type === "text");
-    if (!textBlock || textBlock.type !== "text") {
-      return NextResponse.json({ matches: [] });
-    }
-
-    const text = textBlock.text;
-    const jsonMatch =
-      text.match(/```json\s*([\s\S]*?)\s*```/) ||
-      text.match(/```\s*([\s\S]*?)\s*```/);
-    const jsonStr = jsonMatch ? jsonMatch[1] : text;
-    const result = JSON.parse(jsonStr.trim());
-
+    const text = await generateWithImagesAndSearch(
+      [{ base64: image.base64, mediaType: image.mediaType }],
+      prompt
+    );
+    const result = parseJSON(text);
     return NextResponse.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Search failed";
     console.error("Search error:", message);
-    // Return empty matches on error rather than failing the whole flow
     return NextResponse.json({ matches: [], error: message });
   }
 }

@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { generateWithImages, type ImageInput } from "@/lib/ai";
 import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 120;
@@ -86,50 +86,24 @@ Respond with a JSON object (no markdown, just pure JSON) with this exact structu
   }
 }`;
 
+function parseJSON(text: string) {
+  const jsonMatch =
+    text.match(/```json\s*([\s\S]*?)\s*```/) ||
+    text.match(/```\s*([\s\S]*?)\s*```/);
+  const jsonStr = jsonMatch ? jsonMatch[1] : text;
+  return JSON.parse(jsonStr.trim());
+}
+
 export async function POST(request: NextRequest) {
   try {
-    const { images } = (await request.json()) as {
-      images: { base64: string; mediaType: string }[];
-    };
+    const { images } = (await request.json()) as { images: ImageInput[] };
 
     if (!images?.length) {
       return NextResponse.json({ error: "No images provided" }, { status: 400 });
     }
 
-    const client = new Anthropic();
-
-    const imageContents: Anthropic.ImageBlockParam[] = images.map((img) => ({
-      type: "image",
-      source: {
-        type: "base64",
-        media_type: img.mediaType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
-        data: img.base64,
-      },
-    }));
-
-    const response = await client.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: [...imageContents, { type: "text", text: PROMPT }],
-        },
-      ],
-    });
-
-    const textBlock = response.content.find((c) => c.type === "text");
-    if (!textBlock || textBlock.type !== "text") {
-      return NextResponse.json({ error: "No text response" }, { status: 500 });
-    }
-
-    const text = textBlock.text;
-    const jsonMatch =
-      text.match(/```json\s*([\s\S]*?)\s*```/) ||
-      text.match(/```\s*([\s\S]*?)\s*```/);
-    const jsonStr = jsonMatch ? jsonMatch[1] : text;
-    const result = JSON.parse(jsonStr.trim());
-
+    const text = await generateWithImages(images, PROMPT);
+    const result = parseJSON(text);
     return NextResponse.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Analysis failed";

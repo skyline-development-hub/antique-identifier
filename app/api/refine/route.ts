@@ -1,12 +1,20 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { generateWithImages, type ImageInput } from "@/lib/ai";
 import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 120;
 
+function parseJSON(text: string) {
+  const jsonMatch =
+    text.match(/```json\s*([\s\S]*?)\s*```/) ||
+    text.match(/```\s*([\s\S]*?)\s*```/);
+  const jsonStr = jsonMatch ? jsonMatch[1] : text;
+  return JSON.parse(jsonStr.trim());
+}
+
 export async function POST(request: NextRequest) {
   try {
     const { images, originalResult, approvedMatches } = (await request.json()) as {
-      images: { base64: string; mediaType: string }[];
+      images: ImageInput[];
       originalResult: { identification: Record<string, unknown>; pricing: Record<string, unknown> };
       approvedMatches: {
         title: string;
@@ -18,22 +26,8 @@ export async function POST(request: NextRequest) {
     };
 
     if (!images?.length || !originalResult || !approvedMatches?.length) {
-      return NextResponse.json(
-        { error: "Missing required data" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Missing required data" }, { status: 400 });
     }
-
-    const client = new Anthropic();
-
-    const imageContents: Anthropic.ImageBlockParam[] = images.map((img) => ({
-      type: "image",
-      source: {
-        type: "base64",
-        media_type: img.mediaType as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
-        data: img.base64,
-      },
-    }));
 
     const matchInfo = approvedMatches
       .map(
@@ -42,17 +36,7 @@ export async function POST(request: NextRequest) {
       )
       .join("\n");
 
-    const response = await client.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: [
-            ...imageContents,
-            {
-              type: "text",
-              text: `You previously analyzed this antique item. The user has confirmed these web search matches are accurate:
+    const prompt = `You previously analyzed this antique item. The user has confirmed these web search matches are accurate:
 
 CONFIRMED MATCHES:
 ${matchInfo}
@@ -72,25 +56,10 @@ Respond with the same JSON structure as before (no markdown, just pure JSON):
   "condition": { "overall": "", "grade_explanation": "", "issues": [], "repairs_detected": [], "missing_elements": [], "condition_impact_on_value": "" },
   "listing": { "title": "", "category": "", "specifics": {}, "description": "", "search_keywords": [] },
   "pricing": { "low": 0, "mid": 0, "high": 0, "currency": "USD", "pricing_confidence": "", "comparable_sales": "", "value_factors": [], "reasoning": "" }
-}`,
-            },
-          ],
-        },
-      ],
-    });
+}`;
 
-    const textBlock = response.content.find((c) => c.type === "text");
-    if (!textBlock || textBlock.type !== "text") {
-      return NextResponse.json({ error: "No text response" }, { status: 500 });
-    }
-
-    const text = textBlock.text;
-    const jsonMatch =
-      text.match(/```json\s*([\s\S]*?)\s*```/) ||
-      text.match(/```\s*([\s\S]*?)\s*```/);
-    const jsonStr = jsonMatch ? jsonMatch[1] : text;
-    const result = JSON.parse(jsonStr.trim());
-
+    const text = await generateWithImages(images, prompt);
+    const result = parseJSON(text);
     return NextResponse.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Refinement failed";
