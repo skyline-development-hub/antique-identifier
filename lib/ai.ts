@@ -53,7 +53,7 @@ export async function generateWithImages(
 
   // Gemini
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
   const parts = [
     ...images.map((img) => ({
@@ -107,7 +107,7 @@ export async function generateWithImagesAndSearch(
   // Gemini with Google Search grounding
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.0-flash",
+    model: "gemini-2.5-flash",
     // Enable Google Search grounding so the model can look up real listings/prices
     tools: [{ googleSearch: {} } as never],
   });
