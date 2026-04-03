@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Upload,
   X,
@@ -72,6 +72,7 @@ interface Item {
   error: string | null;
   matches?: Match[];
   searchSummary?: string;
+  thumbnail?: string;
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -171,6 +172,12 @@ function ItemCard({
             {item.images.length > 0 ? (
               <img
                 src={item.images[0].preview}
+                alt="Item thumbnail"
+                className="w-full h-full object-cover"
+              />
+            ) : item.thumbnail ? (
+              <img
+                src={`data:image/jpeg;base64,${item.thumbnail}`}
                 alt="Item thumbnail"
                 className="w-full h-full object-cover"
               />
@@ -879,6 +886,68 @@ export default function AntiqueIdentifierBatch() {
 
   const selectedItem = items.find((i) => i.id === selectedItemId);
 
+  // --- Persistence ---
+
+  const persistItem = useCallback(async (item: Item, thumbnail?: string) => {
+    try {
+      await fetch("/api/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: item.id,
+          name: item.result?.identification?.item_name || item.name,
+          purchasePrice: item.purchasePrice,
+          status: item.status,
+          result: item.result,
+          error: item.error,
+          matches: item.matches,
+          thumbnail,
+          createdAt: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // Silent — persistence is best-effort
+    }
+  }, []);
+
+  const deletePersistedItem = useCallback(async (id: string) => {
+    try {
+      await fetch(`/api/items?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch {
+      // Silent
+    }
+  }, []);
+
+  // Load persisted items on mount
+  useEffect(() => {
+    fetch("/api/items")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: Array<{
+        id: string;
+        name: string;
+        purchasePrice: number | null;
+        status: string;
+        result: Record<string, unknown> | null;
+        error: string | null;
+        matches?: Match[];
+        thumbnail?: string;
+      }>) => {
+        const serverItems: Item[] = data.map((p) => ({
+          id: p.id,
+          name: p.name,
+          images: [],
+          purchasePrice: p.purchasePrice,
+          status: (p.status as StatusValue) || STATUS.COMPLETED,
+          result: p.result,
+          error: p.error,
+          matches: p.matches,
+          thumbnail: p.thumbnail,
+        }));
+        setItems(serverItems);
+      })
+      .catch(() => {});
+  }, []);
+
   // Add images to staging area
   const handleNewItemImages = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -936,6 +1005,7 @@ export default function AntiqueIdentifierBatch() {
       return prev.filter((i) => i.id !== itemId);
     });
     if (selectedItemId === itemId) setSelectedItemId(null);
+    deletePersistedItem(itemId);
   };
 
   // --- API calls (go through server routes) ---
@@ -1028,9 +1098,11 @@ export default function AntiqueIdentifierBatch() {
   };
 
   const handleSkipMatches = (itemId: string) => {
+    const item = items.find((i) => i.id === itemId);
     setItems((prev) =>
-      prev.map((item) => (item.id === itemId ? { ...item, status: STATUS.COMPLETED } : item))
+      prev.map((i) => (i.id === itemId ? { ...i, status: STATUS.COMPLETED } : i))
     );
+    if (item) persistItem({ ...item, status: STATUS.COMPLETED }, item.thumbnail);
   };
 
   const handleConfirmMatches = async (itemId: string) => {
@@ -1057,6 +1129,7 @@ export default function AntiqueIdentifierBatch() {
           i.id === itemId ? { ...i, status: STATUS.COMPLETED, result: refinedResult } : i
         )
       );
+      persistItem({ ...item, status: STATUS.COMPLETED, result: refinedResult }, item.thumbnail);
     } catch {
       setItems((prev) =>
         prev.map((i) =>
@@ -1065,6 +1138,7 @@ export default function AntiqueIdentifierBatch() {
             : i
         )
       );
+      persistItem({ ...item, status: STATUS.COMPLETED, error: "Refinement failed, using original analysis" }, item.thumbnail);
     }
   };
 
@@ -1096,21 +1170,28 @@ export default function AntiqueIdentifierBatch() {
         const searchResults = await searchForMatches(item, result);
         const matches: Match[] = searchResults.matches || [];
 
+        // Generate thumbnail for persistence
+        const thumbnail = item.images.length > 0
+          ? await resizeImage(item.images[0].file, 300, 0.6)
+          : undefined;
+
         if (matches.length > 0) {
           setItems((prev) =>
             prev.map((i) =>
               i.id === item.id
-                ? { ...i, status: STATUS.REVIEW, matches, searchSummary: searchResults.search_summary }
+                ? { ...i, status: STATUS.REVIEW, matches, searchSummary: searchResults.search_summary, thumbnail }
                 : i
             )
           );
           setSelectedItemId(item.id);
         } else {
+          const completedItem = { ...item, status: STATUS.COMPLETED as StatusValue, result, matches: [], thumbnail };
           setItems((prev) =>
             prev.map((i) =>
-              i.id === item.id ? { ...i, status: STATUS.COMPLETED, matches: [] } : i
+              i.id === item.id ? { ...i, status: STATUS.COMPLETED, result, matches: [], thumbnail } : i
             )
           );
+          persistItem(completedItem, thumbnail);
         }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Analysis failed";
