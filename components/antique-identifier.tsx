@@ -1021,7 +1021,11 @@ export default function AntiqueIdentifierBatch() {
     const res = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ images: imageData }),
+      body: JSON.stringify({
+        images: imageData,
+        name: item.name,
+        purchasePrice: item.purchasePrice,
+      }),
     });
 
     const data = await res.json();

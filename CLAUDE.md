@@ -22,11 +22,13 @@ app/api/search/route.ts         → web search for comparable items (POST)
 app/api/refine/route.ts         → refine analysis with approved matches (POST)
 app/api/auth/route.ts           → password login, sets auth cookie (POST)
 app/api/items/route.ts          → persisted items CRUD (GET/POST/DELETE)
+app/api/log/route.ts            → auth-gated submissions log viewer (GET)
 app/globals.css                 → earth-tone design system, texture overlays, card shadows
 components/antique-identifier.tsx → all UI (ItemCard, ResultsPanel, main component)
 lib/ai.ts                       → provider abstraction: generateWithImages(), generateWithImagesAndSearch()
 lib/auth.ts                     → auth token generation and validation
 lib/storage.ts                  → Vercel Blob read/write for persisted items
+lib/logging.ts                  → submission logger: photos to Blob + records in submissions-log.json
 ```
 
 ## Architecture Rules
@@ -38,6 +40,8 @@ lib/storage.ts                  → Vercel Blob read/write for persisted items
 - **All API routes** export `maxDuration = 120` for Vercel serverless timeout.
 - **Persistence is best-effort**: if `BLOB_READ_WRITE_TOKEN` is not set, items are not persisted. The app still works as a stateless client.
 - **Auth is optional**: if `SITE_PASSWORD` is not set, the app is accessible without login.
+- **Submission logging**: every analyze/search/refine/login call is logged via `lib/logging.ts`. With Blob configured, photos are uploaded to `submissions/<date>/<id>/` and metadata (IP, UA, country, payload) goes into `submissions-log.json`. Without Blob, records `console.log` so they land in Vercel runtime logs. Read the log via `GET /api/log` (auth required).
+- **Web Analytics**: `@vercel/analytics` + `@vercel/speed-insights` are mounted in the root layout. Enable Web Analytics in the Vercel dashboard for the project to start collecting pageview/visitor data.
 
 ## Working With This Codebase
 

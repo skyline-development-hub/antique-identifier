@@ -1,4 +1,5 @@
 import { generateWithImages, type ImageInput } from "@/lib/ai";
+import { logSubmission } from "@/lib/logging";
 import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 120;
@@ -95,19 +96,61 @@ function parseJSON(text: string) {
 }
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
+  let images: ImageInput[] = [];
+  let body: Record<string, unknown> = {};
   try {
-    const { images } = (await request.json()) as { images: ImageInput[] };
+    const json = (await request.json()) as {
+      images: ImageInput[];
+      name?: string;
+      purchasePrice?: number | null;
+      notes?: string;
+    };
+    images = json.images;
+    body = {
+      name: json.name ?? null,
+      purchasePrice: json.purchasePrice ?? null,
+      notes: json.notes ?? null,
+    };
 
     if (!images?.length) {
+      await logSubmission({
+        kind: "analyze",
+        request,
+        payload: body,
+        status: "error",
+        errorMessage: "No images provided",
+      });
       return NextResponse.json({ error: "No images provided" }, { status: 400 });
     }
 
     const text = await generateWithImages(images, PROMPT);
     const result = parseJSON(text);
+    await logSubmission({
+      kind: "analyze",
+      request,
+      images,
+      payload: {
+        ...body,
+        item_name: result?.identification?.item_name ?? null,
+        pricing_mid: result?.pricing?.mid ?? null,
+      },
+      status: "ok",
+      durationMs: Date.now() - startedAt,
+    });
     return NextResponse.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Analysis failed";
     console.error("Analyze error:", message);
+    await logSubmission({
+      kind: "analyze",
+      request,
+      images,
+      payload: body,
+      status: "error",
+      errorMessage: message,
+      durationMs: Date.now() - startedAt,
+    });
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

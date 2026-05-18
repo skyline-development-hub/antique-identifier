@@ -1,4 +1,5 @@
 import { generateWithImagesAndSearch } from "@/lib/ai";
+import { logSubmission } from "@/lib/logging";
 import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 120;
@@ -71,10 +72,28 @@ Respond with JSON only (no markdown):
       prompt
     );
     const result = parseJSON(text);
+    await logSubmission({
+      kind: "search",
+      request,
+      images: [{ base64: image.base64, mediaType: image.mediaType }],
+      payload: {
+        item_name: identification.item_name,
+        maker: identification.maker,
+        period: identification.period,
+        match_count: Array.isArray(result?.matches) ? result.matches.length : 0,
+      },
+    });
     return NextResponse.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Search failed";
     console.error("Search error:", message);
+    await logSubmission({
+      kind: "search",
+      request,
+      payload: {},
+      status: "error",
+      errorMessage: message,
+    });
     return NextResponse.json({ matches: [], error: message });
   }
 }

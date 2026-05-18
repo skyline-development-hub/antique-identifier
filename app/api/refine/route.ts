@@ -1,4 +1,5 @@
 import { generateWithImages, type ImageInput } from "@/lib/ai";
+import { logSubmission } from "@/lib/logging";
 import { NextRequest, NextResponse } from "next/server";
 
 export const maxDuration = 120;
@@ -60,10 +61,31 @@ Respond with the same JSON structure as before (no markdown, just pure JSON):
 
     const text = await generateWithImages(images, prompt);
     const result = parseJSON(text);
+    await logSubmission({
+      kind: "refine",
+      request,
+      images,
+      payload: {
+        approvedMatches: approvedMatches.map((m) => ({
+          title: m.title,
+          source: m.source,
+          price: m.price,
+        })),
+        refined_item_name: result?.identification?.item_name ?? null,
+        refined_pricing_mid: result?.pricing?.mid ?? null,
+      },
+    });
     return NextResponse.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Refinement failed";
     console.error("Refine error:", message);
+    await logSubmission({
+      kind: "refine",
+      request,
+      payload: {},
+      status: "error",
+      errorMessage: message,
+    });
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
